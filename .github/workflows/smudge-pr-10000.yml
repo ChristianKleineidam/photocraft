@@ -1,0 +1,79 @@
+name: Smudge refusal tests for PR 10000
+run-name: Smudge refusal tests at 5af5d83
+
+on:
+  push:
+    branches: [ci/smudge-pr-10000-5af5d83]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUST_BACKTRACE: 1
+  RUSTC_WRAPPER: ""
+  PHOTOCRAFT_NO_PRINT: "1"
+  LPDEST: photocraft-no-such-printer
+  PHOTOCRAFT_PR_HEAD: 5af5d83ad2ccf2770dc145fe50856634c3d57949
+
+jobs:
+  refusal-tests:
+    name: Refusal tests (${{ matrix.os }})
+    timeout-minutes: 90
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    env:
+      CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+      CRAFT_FONTS_REQUIRED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.PHOTOCRAFT_PR_HEAD }}
+          persist-credentials: false
+
+      - name: Verify tested commit
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$PHOTOCRAFT_PR_HEAD"
+          echo "Testing PhotoCraft commit $PHOTOCRAFT_PR_HEAD" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        uses: storytold/craft-common-actions/actions/install-apt-packages@main
+        with:
+          packages: >-
+            libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+            libgtk-3-dev mesa-vulkan-drivers libvulkan1
+
+      - name: Check out craft-fonts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: storytold/craft-fonts
+          ref: b076417b5880bd4154bd22f00695b1d28c6bea83
+          path: craft-fonts
+          persist-credentials: false
+
+      - name: Check out craft-i18n
+        uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
+
+      - uses: step-security/dtolnay-rust-toolchain@8dd607977d06adf4ed49b190381e74c17a9dd25f # v1.0.0
+        with:
+          toolchain: 1.100.0
+
+      - uses: step-security/rust-cache@8871c8ba063416da7c32246932ea6ae08700453e # v2.9.2
+        with:
+          shared-key: pr-10000-smudge
+          cache-on-failure: true
+
+      - name: Run painting-tool refusal regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p photocraft-ui-egui --lib tools::brush_refusal:: -- --test-threads=1 2>&1 | tee refusal-tests.txt
+          grep -F "tools::brush_refusal::remove_hidden_layer_tests::the_other_tools_keep_their_message ... ok" refusal-tests.txt
+          grep -F "tools::brush_refusal::smudge_refusal_alert_tests::a_hidden_target_layer ... ok" refusal-tests.txt
+          grep -E "test result: ok\. [1-9][0-9]* passed; 0 failed" refusal-tests.txt >> "$GITHUB_STEP_SUMMARY"
